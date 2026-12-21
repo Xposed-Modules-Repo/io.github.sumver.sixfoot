@@ -21,5 +21,8 @@ keystore/
 # 本地构建日志
 build-output.log
 
-# 技术分析文档（仅本地保留，不上传）
-README-技术分析.md
+# 除 README.md 外的文档与模块元数据（仅本地保留，不上传）
+*.md
+!README.md
+SOURCE_URL
+SUMMARY

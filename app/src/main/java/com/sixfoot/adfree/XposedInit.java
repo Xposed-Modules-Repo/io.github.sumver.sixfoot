@@ -10,9 +10,9 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
 /**
  * LSPosed / EdXposed 模块入口。
  *
- * 目标：com.topgether.sixfoot（六只脚）v4.40.4 (versionCode 663)
- * 功能：去除开屏广告（走 App 自带的"无广告跳过"路径，行为与真实无填充一致）。
- * 不伪造账号状态、不拦截网络请求、不动购买流程（详见 {@link SplashAdHook}）。
+ * 目标：com.topgether.sixfoot（六只脚），适配 v4.51.2 (versionCode 692)，兼容 v4.40.x。
+ * 功能：去除开屏广告（含 4.51.2 新增的图片开屏）、隐藏 VIP 推广弹窗与「我的」页会员横幅；
+ * 不伪造账号状态、不拦截网络请求、不动购买流程（详见各 Hook 类）。
  *
  * 兼容性：使用经典 XposedBridge API（xposedminversion 82），
  * 不声明 xposedsharedprefs，配置通道为模块自带只读 ContentProvider（见 {@link Prefs}），
@@ -22,8 +22,8 @@ public class XposedInit implements IXposedHookLoadPackage {
 
     public static final String TAG = "SixfootAdFree";
     public static final String TARGET_PKG = "com.topgether.sixfoot";
-    /** 4.40.4 => versionCode 663；仅作提示，不做硬性拦截。 */
-    public static final int TARGET_VERSION_CODE = 663;
+    /** 4.51.2 => versionCode 692；仅作提示，不做硬性拦截。 */
+    public static final int TARGET_VERSION_CODE = 692;
 
     @Override
     public void handleLoadPackage(LoadPackageParam lpparam) {

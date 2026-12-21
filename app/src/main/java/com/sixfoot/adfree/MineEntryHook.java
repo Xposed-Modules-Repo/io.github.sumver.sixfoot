@@ -18,7 +18,7 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
 
 /**
- * 「我的」页模块入口（目标：六只脚 v4.40.4 / versionCode 663）。
+ * 「我的」页模块入口（适配六只脚 v4.40.4 与 v4.51.2+）。
  *
  * 需求：把模块设置入口放进六只脚「我的」页，位于「最近浏览」下方，代替去桌面找模块图标。
  *
@@ -50,6 +50,7 @@ public final class MineEntryHook {
 
     private static volatile boolean sAddedLogged;
     private static volatile boolean sErrorLogged;
+    private static volatile int sRecentId = 0;
 
     private MineEntryHook() {
     }
@@ -61,7 +62,11 @@ public final class MineEntryHook {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
-                                addEntry(param.thisObject);
+                                View root = null;
+                                if (param.args.length > 0 && param.args[0] instanceof View) {
+                                    root = (View) param.args[0];
+                                }
+                                addEntry(param.thisObject, root);
                             } catch (Throwable t) {
                                 logErrorOnce("add module entry failed: " + t);
                             }
@@ -74,15 +79,35 @@ public final class MineEntryHook {
     }
 
     /** 在「最近浏览」下方插入模块设置入口（幂等）。 */
-    private static void addEntry(Object fragment) {
+    private static void addEntry(Object fragment, View rootView) {
         View recent = null;
+        // 路径 1：旧版（4.40.x）ButterKnife 字段 llMyRecent；4.51.2 起字段被移除，改走路径 2
         try {
             Object fieldValue = XposedHelpers.getObjectField(fragment, "llMyRecent");
             if (fieldValue instanceof View) {
                 recent = (View) fieldValue;
             }
         } catch (Throwable ignored) {
-            // 字段被裁剪/改名：放弃本次注入（只是少一个入口，不影响 App）
+            // 字段被裁剪/改名：继续按资源 id 查找
+        }
+        // 路径 2：在 onViewCreated 的根视图中按 R.id.llMyRecent 查找（4.51.2+ 布局仍保留该 id）
+        if (recent == null) {
+            try {
+                if (rootView == null) {
+                    Object v = XposedHelpers.callMethod(fragment, "getView");
+                    if (v instanceof View) {
+                        rootView = (View) v;
+                    }
+                }
+                if (rootView != null) {
+                    int id = recentId(fragment.getClass().getClassLoader());
+                    if (id != 0) {
+                        recent = rootView.findViewById(id);
+                    }
+                }
+            } catch (Throwable ignored) {
+                // 视图尚未创建等场景：本次不处理，下次创建时再注入
+            }
         }
         if (recent == null) {
             return;
@@ -249,6 +274,23 @@ public final class MineEntryHook {
                     Toast.LENGTH_SHORT).show();
         } catch (Throwable ignored) {
         }
+    }
+
+    /** 动态解析目标 App 的 R.id.llMyRecent（不依赖编译期 R 常量）。 */
+    private static int recentId(ClassLoader cl) {
+        int cached = sRecentId;
+        if (cached != 0) {
+            return cached;
+        }
+        int resolved = 0;
+        try {
+            Class<?> rId = XposedHelpers.findClass("com.topgether.sixfoot.R$id", cl);
+            resolved = XposedHelpers.getStaticIntField(rId, "llMyRecent");
+        } catch (Throwable t) {
+            logErrorOnce("resolve R.id.llMyRecent failed: " + t);
+        }
+        sRecentId = resolved;
+        return resolved;
     }
 
     private static View childAt(View parent, int index) {

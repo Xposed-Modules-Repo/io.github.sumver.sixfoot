@@ -7,7 +7,7 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
 
 /**
- * 「我的」页会员横幅（"开通六只脚会员"）拦截（目标：六只脚 v4.40.4 / versionCode 663）。
+ * 「我的」页会员横幅（"开通六只脚会员"）拦截（适配六只脚 v4.40.4 与 v4.51.2+）。
  *
  * 横幅本体：`ProMineFragment.mVipPayLayout`（ButterKnife @BindView），布局见
  * `res/layout/pro_fragment_mine.xml`（L93-106）——结构为：
@@ -27,14 +27,14 @@ import de.robv.android.xposed.XposedHelpers;
  * （两步路模块那种“横幅藏在固定高度头部容器里、需要压缩头部高度”的场景不适用于六只脚：
  *   这里横幅是独立卡片，GONE 父卡片即无留空。）
  *
- * 展示时机（逆向）：`ProMineFragment.onViewCreated()` 尾部 `f(VipInfoManager.c())` 首绑，
- * 之后下拉刷新/数据回调会再次走 `f(VipInfoBean)`；横幅的可见性在 App 代码中从不切换，
- * 因此视图一旦隐藏即为终态（视图重建时 onViewCreated 会再次执行，重新隐藏）。
+ * 展示时机（逆向）：`ProMineFragment.onViewCreated()` 尾部 `e/f(VipInfoManager.c())` 首绑，
+ * 之后下拉刷新/数据回调会再次走绑定方法（4.40.x 为 `f`，4.51.2+ 为 `e`）；横幅的可见性在 App
+ * 代码中从不切换，因此视图一旦隐藏即为终态（视图重建时 onViewCreated 会再次执行，重新隐藏）。
  *
  * Hook 点（任一命中即可隐藏；均在调用时检查开关，关闭开关并重启六只脚后恢复）：
- *   1. ProMineFragment#f(VipInfoBean)     —— 横幅数据绑定入口（首绑 + 刷新）；
+ *   1. ProMineFragment 的横幅数据绑定入口（e / f，按运行时存在的方法自动选择）；
  *   2. ProMineFragment#onViewCreated(...) —— 视图创建兜底。
- * 类名/方法名与 4.40.4 的混淆结果绑定；App 升级后若找不到 仅记录日志、自动跳过，不影响 App 运行。
+ * 类名/方法名与各版本的混淆结果绑定；App 升级后若找不到 仅记录日志、自动跳过，不影响 App 运行。
  */
 public final class VipBannerHook {
 
@@ -43,8 +43,8 @@ public final class VipBannerHook {
             "com.topgether.sixfoot.lib.net.response.VipInfoBean";
     /** androidx.cardview.widget.CardView（横幅的父卡片；只隐藏该类型父容器，防误伤） */
     private static final String CLS_CARD_VIEW = "androidx.cardview.widget.CardView";
-    /** com.topgether.sixfoot.R.id.mVipPayLayout 的 v4.40.4 常量值（动态解析失败时兜底） */
-    private static final int ID_M_VIP_PAY_LAYOUT_FALLBACK = 0x7f0a06b3;
+    /** com.topgether.sixfoot.R.id.mVipPayLayout 的 v4.51.2 常量值（动态解析失败时兜底） */
+    private static final int ID_M_VIP_PAY_LAYOUT_FALLBACK = 0x7f0a06db;
 
     private static volatile boolean sHiddenLogged;
     private static volatile boolean sErrorLogged;
@@ -58,21 +58,40 @@ public final class VipBannerHook {
         hookViewCreated(cl);
     }
 
-    /** 第 1 层：f(VipInfoBean)（横幅数据绑定入口，首绑与刷新都会经过）。 */
+    /**
+     * 第 1 层：VipInfoBean 数据绑定入口（首绑与刷新都会经过）。
+     *  - 新版（4.51.2+）：ProMineFragment#e(VipInfoBean)
+     *  - 旧版（4.40.x）：ProMineFragment#f(VipInfoBean)
+     */
     private static void hookBannerBind(ClassLoader cl) {
         try {
-            XposedHelpers.findAndHookMethod(CLS_MINE_FRAGMENT, cl, "f", CLS_VIP_INFO_BEAN,
+            Class<?> fragment = XposedHelpers.findClass(CLS_MINE_FRAGMENT, cl);
+            Class<?> vipBean = XposedHelpers.findClass(CLS_VIP_INFO_BEAN, cl);
+            final boolean newFlow = hasMethod(fragment, "e", vipBean);
+            final String methodName = newFlow ? "e" : "f";
+            final String from = "ProMineFragment." + methodName;
+            XposedHelpers.findAndHookMethod(fragment, methodName, vipBean,
                     new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             if (Prefs.isEnabled(Prefs.K_VIP_BANNER)) {
-                                hideBanner(param.thisObject, "ProMineFragment.f");
+                                hideBanner(param.thisObject, from);
                             }
                         }
                     });
-            XposedInit.log("hooked ProMineFragment.f (mine vip banner bind point)");
+            XposedInit.log("hooked ProMineFragment." + methodName + " (mine vip banner bind point, "
+                    + (newFlow ? "4.51.2+" : "legacy") + ")");
         } catch (Throwable t) {
-            XposedInit.log("hook ProMineFragment.f failed: " + t);
+            XposedInit.log("hook ProMineFragment banner bind failed: " + t);
+        }
+    }
+
+    private static boolean hasMethod(Class<?> clazz, String name, Class<?>... params) {
+        try {
+            clazz.getDeclaredMethod(name, params);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
@@ -146,7 +165,7 @@ public final class VipBannerHook {
         }
     }
 
-    /** 动态解析 R.id.mVipPayLayout，失败用 4.40.4 常量兜底（R 类被裁剪时仍可用）。 */
+    /** 动态解析 R.id.mVipPayLayout，失败用 4.51.2 常量兜底（R 类被裁剪时仍可用）。 */
     private static int bannerId(ClassLoader cl) {
         int cached = sBannerId;
         if (cached != 0) {
@@ -157,7 +176,7 @@ public final class VipBannerHook {
             Class<?> rId = XposedHelpers.findClass("com.topgether.sixfoot.R$id", cl);
             resolved = XposedHelpers.getStaticIntField(rId, "mVipPayLayout");
         } catch (Throwable ignored) {
-            // R$id 缺失/被裁剪：使用 v4.40.4 常量
+            // R$id 缺失/被裁剪：使用 4.51.2 常量
         }
         sBannerId = resolved;
         return resolved;
